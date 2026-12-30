@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Monthly Bills</title>
+<meta name="claude:search" content="A monthly household bill tracker. Add rent, electricity, credit card, furniture rental, grocery, cleaning and travelling bills, mark who paid, see paid and pending totals, move between months, and see who owes whom. Green header with a simple list of bill cards. Also called an expense tracker or bill splitter.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231d5639'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='white' font-family='sans-serif'>₹</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fbfdfb,#0d1612);--ink:light-dark(#13231a,#e6efe9);--mute:light-dark(#5a6b61,#9db1a4);--tea:light-dark(#1d5639,#123a26);--tea2:light-dark(#2f7a52,#3d8f63);--good:light-dark(#2f7a52,#6cc092);--leaf:light-dark(#e6f2ea,#15261d);--card:light-dark(#ffffff,#121e18);--line:light-dark(#d5e2d9,#2a3c32);--pink:light-dark(#d4306c,#ff6c9c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "DM Sans",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;letter-spacing:-.02em;line-height:1.1;margin:0}
@@ -29,6 +31,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .step{width:44px;height:44px;border:1px solid var(--line);border-radius:50%;background:var(--card);font-size:20px;line-height:1}
 
 main{padding-block:18px 48px}
+.totals+.note{margin-top:8px}
 .group{font-size:22px;font-weight:600;margin:28px 0 10px}
 .note{font-size:14px;color:var(--mute)}
 
@@ -107,7 +110,8 @@ dialog h2{font-size:24px;margin-bottom:12px}
     {"id": "card", "name": "Credit Card Bill", "split": ["Priyanshu Jaiswal"]},
     {"id": "rentomojo", "name": "Rentomojo"},
     {"id": "grocery", "name": "Grocery", "split": ["Priyanshu Jaiswal"]},
-    {"id": "cleaning", "name": "Cleaning"}
+    {"id": "cleaning", "name": "Cleaning"},
+    {"id": "travelling", "name": "Travelling", "split": ["Priyanshu Jaiswal"]}
   ],
   "entries": [
     {"id": "rent-2026-12", "month": "2026-12", "bill": "rent", "date": "", "due": "", "note": "Half month", "total": 12000, "payers": {}, "split": ["Priyanshu Jaiswal"]}
@@ -141,10 +145,58 @@ function applyChanges() {
   }
 }
 
-function save() {
+// Saves online when the page is hosted on Claude, otherwise on this device
+let db = null;
+let status = window.claude?.use ? 'loading' : 'device';
+
+async function save(type, id, item) {
+  if (type === 'people') changes.people = item;
+  else changes[type][id] = item;
   applyChanges();
-  try { localStorage.setItem(STORE, JSON.stringify(changes)); canStore = true; } catch { canStore = false; }
   render();
+  if (!db) {
+    try { localStorage.setItem(STORE, JSON.stringify(changes)); canStore = true; } catch { canStore = false; }
+    render();
+    return;
+  }
+  const [path, data] = type === 'people' ? ['settings/people', {names: item}] : [`${type}/${id}`, item || {deleted: true}];
+  try { await db.doc(path).set(data); status = 'online'; } catch { status = 'failed'; }
+  render();
+}
+
+async function connect() {
+  const slow = setTimeout(() => { status = 'slow'; render(); }, 10000);
+  const fail = () => { clearTimeout(slow); status = 'slow'; render(); };
+  let store = null;
+  try { store = await window.claude.use('db'); } catch {}
+  if (!store) {
+    clearTimeout(slow);
+    status = 'device';
+    render();
+    return;
+  }
+  changes = {people: null, entries: {}, settlements: {}};
+  const waiting = new Set(['people', 'entries', 'settlements']);
+  const loaded = (name, snap) => {
+    if (!snap.metadata?.fromCache) waiting.delete(name);
+    if (!waiting.size && !db) {
+      clearTimeout(slow);
+      db = store;
+      status = 'online';
+    }
+    applyChanges();
+    render();
+  };
+  store.doc('settings/people').onSnapshot(snap => {
+    changes.people = snap.exists ? [...snap.data().names] : null;
+    loaded('people', snap);
+  }, fail);
+  for (const type of ['entries', 'settlements']) {
+    store.collection(type).onSnapshot(snap => {
+      changes[type] = Object.fromEntries(snap.docs.map(d => [d.id, d.data().deleted ? null : d.data()]));
+      loaded(type, snap);
+    }, fail);
+  }
 }
 applyChanges();
 
@@ -159,7 +211,7 @@ const monthName = (m, month = 'long') => localDate(m).toLocaleDateString('en-IN'
 const dayName = d => localDate(d).toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
 const pad = n => String(n).padStart(2, '0');
 const now = new Date();
-const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+let today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
 // Calculations
 const sum = list => list.reduce((a, b) => a + b, 0);
@@ -274,6 +326,13 @@ function monthsView() {
 
 // Unpublished changes
 function unsavedView() {
+  const messages = {
+    loading: 'Loading your saved bills…',
+    slow: 'Could not load your saved bills. Check your connection and reload the page.',
+    failed: 'Your last change was not saved. Check your connection and try again.'
+  };
+  if (messages[status]) return `<p class="unsaved" role="status">${messages[status]}</p>`;
+  if (status === 'online') return '';
   const count = Object.keys(changes.entries).length + Object.keys(changes.settlements).length + (changes.people ? 1 : 0);
   if (!count) return '';
   const text = canStore ? 'saved on this device only' : 'not saved, this browser blocks storage here';
@@ -298,6 +357,7 @@ const newId = () => Date.now().toString(36);
 const defaultDate = () => today.startsWith(current) ? today : `${current}-01`;
 
 function openDialog({title, body, action = 'Save', onSave, onDelete}) {
+  if (status === 'loading' || status === 'slow') return;
   dialog.innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${body}<p class="error" role="alert"></p>
     <div class="actions"><button class="btn go" data-save>${action}</button><button class="btn" data-close>Cancel</button>${onDelete ? '<button class="btn del" data-delete>Delete</button>' : ''}</div>`;
   const submit = async () => {
@@ -345,10 +405,9 @@ function editEntry(billId, entry) {
       if (card && !by) return 'Choose whose credit card paid for this.';
       if (by === '*' && sum(payers.map(([, v]) => v)) > total) return 'The amount is less than what has been paid.';
       const id = entry?.id || newId();
-      changes.entries[id] = {id, month: entry?.month || current, bill: billId, date: value('date'), due: value('due'), note: value('note'), total, payers: by === '*' ? entry.payers : by ? {[by]: total} : {}, split: people, ...(card && {card})};
-      save();
+      save('entries', id, {id, month: entry?.month || current, bill: billId, date: value('date'), due: value('due'), note: value('note'), total, payers: by === '*' ? entry.payers : by ? {[by]: total} : {}, split: people, ...(card && {card})});
     },
-    onDelete: entry && (() => { changes.entries[entry.id] = null; save(); })
+    onDelete: entry && (() => { save('entries', entry.id, null); })
   });
 }
 
@@ -368,10 +427,9 @@ function editSettlement(item) {
       if (value('from') === value('to')) return 'Choose two different people.';
       if (!value('date')) return 'Choose a date.';
       const id = item?.id || newId();
-      changes.settlements[id] = {id, date: value('date'), from: value('from'), to: value('to'), amount, note: value('note')};
-      save();
+      save('settlements', id, {id, date: value('date'), from: value('from'), to: value('to'), amount, note: value('note')});
     },
-    onDelete: item && (() => { changes.settlements[item.id] = null; save(); })
+    onDelete: item && (() => { save('settlements', item.id, null); })
   });
 }
 
@@ -386,8 +444,7 @@ function editPeople() {
       const used = [...DATA.entries.flatMap(e => [...splitOf(e), ...Object.keys(e.payers || {})]), ...DATA.settlements.flatMap(s => [s.from, s.to]), ...DATA.bills.flatMap(b => b.split || [])];
       const missing = [...new Set(used)].filter(p => !names.includes(p));
       if (missing.length) return `Keep ${missing.join(', ')}: already used in bills.`;
-      changes.people = names;
-      save();
+      save('people', null, names);
     }
   });
 }
@@ -420,7 +477,12 @@ $('#view').addEventListener('click', e => {
   else if (settlement) editSettlement(DATA.settlements.find(x => x.id === settlement));
   else if (month) { current = month; render(); scrollTo({top: 0}); }
 });
+document.addEventListener('visibilitychange', () => {
+  const d = new Date();
+  today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+});
 render();
+if (status === 'loading') connect();
 </script>
 </body>
 </html>
