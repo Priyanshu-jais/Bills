@@ -100,16 +100,18 @@ dialog h2{font-size:24px;margin-bottom:12px}
 
 <script type="application/json" id="data">
 {
-  "people": ["Priyanshu"],
+  "people": ["Priyanshu Jaiswal"],
   "bills": [
-    {"id": "rent", "name": "Flat Rent"},
+    {"id": "rent", "name": "Flat Rent", "amount": 25000},
     {"id": "electricity", "name": "Electricity Bill"},
-    {"id": "card", "name": "Credit Card Bill", "split": ["Priyanshu"]},
+    {"id": "card", "name": "Credit Card Bill", "split": ["Priyanshu Jaiswal"]},
     {"id": "rentomojo", "name": "Rentomojo"},
-    {"id": "grocery", "name": "Grocery"},
+    {"id": "grocery", "name": "Grocery", "split": ["Priyanshu Jaiswal"]},
     {"id": "cleaning", "name": "Cleaning"}
   ],
-  "entries": [],
+  "entries": [
+    {"id": "rent-2026-12", "month": "2026-12", "bill": "rent", "date": "", "due": "", "note": "Half month", "total": 12000, "payers": {}, "split": ["Priyanshu Jaiswal"]}
+  ],
   "settlements": []
 }
 </script>
@@ -166,6 +168,16 @@ const splitOf = e => e.split?.length ? e.split : DATA.people;
 const entriesIn = month => DATA.entries.filter(e => e.month === month);
 const totalOf = list => sum(list.map(e => e.total));
 
+// Purchases made by credit card are part of the card bill, so they count once
+function monthTotals(list) {
+  const direct = list.filter(e => !e.card);
+  const cardBill = totalOf(direct.filter(e => e.bill === 'card'));
+  const onCard = totalOf(list.filter(e => e.card));
+  const total = totalOf(direct) + Math.max(onCard - cardBill, 0);
+  const paid = sum(direct.map(paidOf));
+  return {total, paid, onCard};
+}
+
 function shiftMonth(month, by) {
   const d = localDate(month);
   d.setMonth(d.getMonth() + by);
@@ -199,13 +211,12 @@ function debts() {
 
 // Totals
 function totalsView(list) {
-  const total = totalOf(list);
-  const paid = sum(list.map(paidOf));
+  const {total, paid, onCard} = monthTotals(list);
   return `<div class="totals">
     <div><b>${rs(total)}</b><span>Total this month</span></div>
     <div><b>${rs(paid)}</b><span>Paid</span></div>
     <div><b>${rs(total - paid)}</b><span>Pending</span></div>
-  </div>`;
+  </div>${onCard ? `<p class="note">${rs(onCard)} spent by credit card is counted once, as part of the card bill.</p>` : ''}`;
 }
 
 // Bills
@@ -213,7 +224,7 @@ function entryView(e) {
   const payers = Object.entries(e.payers || {}).map(([p, v]) => `${esc(p)} paid ${rs(v)}`);
   const late = e.due && e.due < today && paidOf(e) < e.total;
   const facts = [
-    payers.join(', ') || 'Not paid yet',
+    e.card ? 'By credit card' : payers.join(', ') || 'Not paid yet',
     e.due && paidOf(e) < e.total ? `<span class="${late ? 'pending' : ''}">${late ? 'Overdue since' : 'Due'} ${dayName(e.due)}</span>` : '',
     DATA.people.length > 1 ? `Split: ${splitOf(e).map(esc).join(', ')}` : ''
   ].filter(Boolean).join(' · ');
@@ -223,7 +234,9 @@ function entryView(e) {
 function billView(bill, list) {
   const own = list.filter(e => e.bill === bill.id);
   const left = totalOf(own) - sum(own.map(paidOf));
-  const [cls, label] = !own.length ? ['none', 'Not added yet'] : left > 0.005 ? ['pending', `${rs(left)} pending`] : ['paid', 'Paid'];
+  const missing = bill.amount ? `Not added yet, usually ${rs(bill.amount)}` : 'Not added yet';
+  const allOnCard = own.length && own.every(e => e.card);
+  const [cls, label] = !own.length ? ['none', missing] : allOnCard ? ['paid', 'Paid by credit card'] : left > 0.005 ? ['pending', `${rs(left)} pending`] : ['paid', 'Paid'];
   return `<article class="bill">
     <div class="bill-top"><h3>${esc(bill.name)}</h3>${own.length ? `<span class="amount">${rs(totalOf(own))}</span>` : ''}</div>
     <p class="status ${cls}">${label}</p>
@@ -253,7 +266,7 @@ function settlementsView() {
 function monthsView() {
   const months = [...new Set(DATA.entries.map(e => e.month))].sort();
   if (months.length < 2) return '';
-  const totals = months.map(m => totalOf(entriesIn(m)));
+  const totals = months.map(m => monthTotals(entriesIn(m)).total);
   const max = Math.max(...totals, 1);
   const rows = months.map((m, i) => `<button class="month" data-month="${m}" aria-current="${m === current}"><span>${monthName(m, 'short')}</span><span class="track"><span class="fill" style="width:${totals[i] / max * 100}%"></span></span><span>${rs(totals[i])}</span></button>`);
   return `<h2 class="group">All months</h2><div class="months">${rows.reverse().join('')}</div>`;
@@ -316,8 +329,9 @@ function editEntry(billId, entry) {
   const choices = [['', 'Not paid yet'], ...DATA.people.map(p => [p, p]), ...(custom ? [['*', payers.map(([p, v]) => `${p} ${rs(v)}`).join(', ')]] : [])];
   openDialog({
     title: `${bill.name}, ${monthName(entry?.month || current)}`,
-    body: field('Amount ₹', `<input name="total" type="number" inputmode="decimal" min="0" step="0.01" value="${entry?.total ?? ''}" autofocus>`)
+    body: field('Amount ₹', `<input name="total" type="number" inputmode="decimal" min="0" step="0.01" value="${entry?.total ?? bill.amount ?? ''}" autofocus>`)
       + field('Paid by', `<select name="paidBy">${options(choices, paidBy)}</select>`)
+      + (billId === 'card' ? '' : `<div class="field checks"><label><input type="checkbox" name="card"${entry?.card ? ' checked' : ''}>Paid by credit card</label></div>`)
       + `<div class="pair">${field('Date', `<input name="date" type="date" value="${entry ? entry.date || '' : defaultDate()}">`)}${field('Due date (optional)', `<input name="due" type="date" value="${entry?.due || ''}">`)}</div>`
       + field('Note (optional)', `<input name="note" value="${esc(entry?.note)}">`)
       + (DATA.people.length > 1 ? `<fieldset class="field"><legend>Split equally between</legend><div class="checks">${DATA.people.map(p => `<label><input type="checkbox" name="split" value="${esc(p)}"${split.includes(p) ? ' checked' : ''}>${esc(p)}</label>`).join('')}</div></fieldset>` : ''),
@@ -326,10 +340,12 @@ function editEntry(billId, entry) {
       if (!(total > 0)) return 'Enter an amount above 0.';
       const people = DATA.people.length > 1 ? [...dialog.querySelectorAll('[name=split]:checked')].map(x => x.value) : split;
       if (!people.length) return 'Choose at least one person to split with.';
+      const card = Boolean(dialog.querySelector('[name=card]')?.checked);
       const by = value('paidBy');
+      if (card && !by) return 'Choose whose credit card paid for this.';
       if (by === '*' && sum(payers.map(([, v]) => v)) > total) return 'The amount is less than what has been paid.';
       const id = entry?.id || newId();
-      changes.entries[id] = {id, month: entry?.month || current, bill: billId, date: value('date'), due: value('due'), note: value('note'), total, payers: by === '*' ? entry.payers : by ? {[by]: total} : {}, split: people};
+      changes.entries[id] = {id, month: entry?.month || current, bill: billId, date: value('date'), due: value('due'), note: value('note'), total, payers: by === '*' ? entry.payers : by ? {[by]: total} : {}, split: people, ...(card && {card})};
       save();
     },
     onDelete: entry && (() => { changes.entries[entry.id] = null; save(); })
