@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Monthly Bills</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231d5639'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='white' font-family='sans-serif'>₹</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfdfb,#0d1612);--ink:light-dark(#13231a,#e6efe9);--mute:light-dark(#5a6b61,#9db1a4);--tea:light-dark(#1d5639,#123a26);--tea2:light-dark(#2f7a52,#3d8f63);--good:light-dark(#2f7a52,#6cc092);--leaf:light-dark(#e6f2ea,#15261d);--card:light-dark(#ffffff,#121e18);--line:light-dark(#d5e2d9,#2a3c32);--pink:light-dark(#d4306c,#ff6c9c)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "DM Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+p{margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.wrap{max-width:900px;margin:0 auto;padding-inline:max(16px,4vw)}
+
+.hero{background:var(--tea);color:#fff;padding-block:clamp(24px,4vw,40px)}
+.hero h1{font-size:clamp(34px,6vw,52px);font-weight:800}
+.hero p{margin-top:6px;color:#d6eadc}
+
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:10px}
+.bar h2{font-size:24px;font-weight:800;text-align:center}
+.step{width:44px;height:44px;border:1px solid var(--line);border-radius:50%;background:var(--card);font-size:20px;line-height:1}
+.step:disabled{opacity:.35;cursor:default}
+
+main{padding-block:18px 48px}
+.group{font-size:22px;font-weight:600;margin:28px 0 10px}
+.note{font-size:14px;color:var(--mute)}
+
+.totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:10px}
+.totals div{background:var(--leaf);border-radius:14px;padding:12px 14px}
+.totals b{display:block;font:800 clamp(24px,4vw,30px)/1.1 Fraunces,serif;white-space:nowrap}
+.totals span{font-size:14px;color:var(--mute)}
+@media(max-width:560px){.totals{grid-template-columns:1fr 1fr}.totals div:first-child{grid-column:1/-1}}
+
+.bill{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px}
+.bill-top{display:flex;justify-content:space-between;align-items:baseline;gap:14px}
+.bill h3{font-size:20px;font-weight:600}
+.amount{flex:none;font:800 22px/1.1 Fraunces,serif;white-space:nowrap}
+.status{font-size:14px;font-weight:700}
+.paid{color:var(--good)}.pending{color:var(--pink)}.none{color:var(--mute)}
+.entries{list-style:none;margin:10px 0 0;padding:0;border-top:1px dashed var(--line)}
+.entries li{display:flex;justify-content:space-between;gap:14px;padding:8px 0 0}
+.entries b{flex:none}
+.entries small{display:block;font-size:14px;color:var(--mute)}
+
+.debt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--leaf);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+.debt .amount{margin-left:auto}
+.square{background:var(--leaf);border-radius:14px;padding:14px;color:var(--mute)}
+
+.months{display:grid;gap:4px}
+.month{display:grid;grid-template-columns:5em minmax(0,1fr) 6.5em;align-items:center;gap:12px;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:10px;background:none;text-align:left}
+.month[aria-current=true]{background:var(--leaf);font-weight:700}
+.track{height:12px}
+.fill{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--tea2)}
+.month>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+<h1>Monthly Bills</h1>
+<p id="people"></p>
+</div></header>
+<nav class="bar" aria-label="Month"><div class="wrap">
+<button class="step" id="prev" aria-label="Previous month">‹</button>
+<h2 id="month" aria-live="polite"></h2>
+<button class="step" id="next" aria-label="Next month">›</button>
+</div></nav>
+<main class="wrap" id="view"></main>
+
+<script type="application/json" id="data">
+{
+  "start": "2026-12",
+  "people": ["Priyanshu"],
+  "bills": [
+    {"id": "rent", "name": "Flat Rent"},
+    {"id": "electricity", "name": "Electricity Bill"},
+    {"id": "card", "name": "Credit Card Bill"},
+    {"id": "rentomojo", "name": "Rentomojo"},
+    {"id": "grocery", "name": "Grocery"},
+    {"id": "cleaning", "name": "Cleaning"}
+  ],
+  "entries": [],
+  "settlements": []
+}
+</script>
+<script>
+const $ = s => document.querySelector(s);
+const DATA = JSON.parse($('#data').textContent);
+
+// Formatting
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const rs = n => {
+  const v = Math.round(n * 100) / 100;
+  return '₹' + v.toLocaleString('en-IN', {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2});
+};
+const localDate = s => { const [y, m, d = 1] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const monthName = (m, month = 'long') => localDate(m).toLocaleDateString('en-IN', {month, year: 'numeric'});
+const dayName = d => localDate(d).toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
+const pad = n => String(n).padStart(2, '0');
+const now = new Date();
+const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+// Calculations
+const sum = list => list.reduce((a, b) => a + b, 0);
+const paidOf = e => sum(Object.values(e.payers || {}));
+const splitOf = e => e.split?.length ? e.split : DATA.people;
+const entriesIn = month => DATA.entries.filter(e => e.month === month);
+const totalOf = list => sum(list.map(e => e.total));
+
+function monthList() {
+  const last = [today.slice(0, 7), DATA.start, ...DATA.entries.map(e => e.month)].sort().at(-1);
+  const list = [];
+  for (let m = DATA.start; m <= last;) {
+    list.push(m);
+    const d = localDate(m);
+    d.setMonth(d.getMonth() + 1);
+    m = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  }
+  return list;
+}
+
+function debts() {
+  const net = {};
+  const owe = (from, to, amount) => {
+    const [a, b] = [from, to].sort();
+    const key = JSON.stringify([a, b]);
+    net[key] = (net[key] || 0) + (from === a ? amount : -amount);
+  };
+  for (const e of DATA.entries) {
+    const split = splitOf(e);
+    const paid = paidOf(e);
+    if (!paid) continue;
+    // Each payer is owed in proportion to what they paid
+    for (const person of split) {
+      for (const [payer, amount] of Object.entries(e.payers)) {
+        if (payer !== person) owe(person, payer, amount / split.length);
+      }
+    }
+  }
+  for (const s of DATA.settlements) owe(s.from, s.to, -s.amount);
+  return Object.entries(net).filter(([, v]) => Math.abs(v) >= 0.5).map(([key, v]) => {
+    const [a, b] = JSON.parse(key);
+    return v > 0 ? {from: a, to: b, amount: v} : {from: b, to: a, amount: -v};
+  }).sort((x, y) => y.amount - x.amount);
+}
+
+// Totals
+function totalsView(list) {
+  const total = totalOf(list);
+  const paid = sum(list.map(paidOf));
+  return `<div class="totals">
+    <div><b>${rs(total)}</b><span>Total this month</span></div>
+    <div><b>${rs(paid)}</b><span>Paid</span></div>
+    <div><b>${rs(total - paid)}</b><span>Pending</span></div>
+  </div>`;
+}
+
+// Bills
+function entryView(e) {
+  const payers = Object.entries(e.payers || {}).map(([p, v]) => `${esc(p)} paid ${rs(v)}`);
+  const late = e.due && e.due < today && paidOf(e) < e.total;
+  const facts = [
+    payers.join(', ') || 'Not paid yet',
+    e.due && paidOf(e) < e.total ? `<span class="${late ? 'pending' : ''}">${late ? 'Overdue since' : 'Due'} ${dayName(e.due)}</span>` : '',
+    DATA.people.length > 1 ? `Split: ${splitOf(e).map(esc).join(', ')}` : ''
+  ].filter(Boolean).join(' · ');
+  return `<li><div>${[e.date && dayName(e.date), e.note && esc(e.note)].filter(Boolean).join(' · ')}<small>${facts}</small></div><b>${rs(e.total)}</b></li>`;
+}
+
+function billView(bill, list) {
+  const own = list.filter(e => e.bill === bill.id);
+  const left = totalOf(own) - sum(own.map(paidOf));
+  const [cls, label] = !own.length ? ['none', 'Not added yet'] : left > 0.005 ? ['pending', `${rs(left)} pending`] : ['paid', 'Paid'];
+  return `<article class="bill">
+    <div class="bill-top"><h3>${esc(bill.name)}</h3>${own.length ? `<span class="amount">${rs(totalOf(own))}</span>` : ''}</div>
+    <p class="status ${cls}">${label}</p>
+    ${own.length ? `<ul class="entries">${own.map(entryView).join('')}</ul>` : ''}
+  </article>`;
+}
+
+// Who owes whom
+function debtsView() {
+  if (DATA.people.length < 2) return '';
+  const list = debts();
+  const rows = list.map(d => `<div class="debt"><b>${esc(d.from)}</b> pays <b>${esc(d.to)}</b><span class="amount">${rs(d.amount)}</span></div>`).join('');
+  return `<h2 class="group">Who owes whom</h2>${rows || '<p class="square">Everyone is square right now.</p>'}
+    <p class="note">Running balance across all months, after money paid back.</p>`;
+}
+
+// Paid back
+function settlementsView() {
+  const list = DATA.settlements.filter(s => s.date.startsWith(current));
+  if (!list.length) return '';
+  return `<h2 class="group">Paid back</h2>${list.map(s => `<div class="debt"><b>${esc(s.from)}</b> paid <b>${esc(s.to)}</b><span class="note">${dayName(s.date)}${s.note ? ` · ${esc(s.note)}` : ''}</span><span class="amount">${rs(s.amount)}</span></div>`).join('')}`;
+}
+
+// Month comparison
+function monthsView() {
+  if (months.length < 2) return '';
+  const totals = months.map(m => totalOf(entriesIn(m)));
+  const max = Math.max(...totals, 1);
+  const rows = months.map((m, i) => `<button class="month" data-month="${m}" aria-current="${m === current}"><span>${monthName(m, 'short')}</span><span class="track"><span class="fill" style="width:${totals[i] / max * 100}%"></span></span><span>${rs(totals[i])}</span></button>`);
+  return `<h2 class="group">All months</h2><div class="months">${rows.reverse().join('')}</div>`;
+}
+
+const months = monthList();
+const hashMonth = () => months.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
+let current = hashMonth() || (months.includes(today.slice(0, 7)) ? today.slice(0, 7) : months[0]);
+
+function render() {
+  const list = entriesIn(current);
+  const i = months.indexOf(current);
+  $('#people').textContent = DATA.people.join(', ');
+  $('#month').textContent = monthName(current);
+  $('#prev').disabled = i === 0;
+  $('#next').disabled = i === months.length - 1;
+  $('#view').innerHTML = totalsView(list) + '<h2 class="group">Bills</h2>' + DATA.bills.map(b => billView(b, list)).join('') + debtsView() + settlementsView() + monthsView();
+}
+
+function show(month) {
+  current = month;
+  history.replaceState(null, '', '#' + month);
+  render();
+}
+
+$('#prev').addEventListener('click', () => show(months[months.indexOf(current) - 1]));
+$('#next').addEventListener('click', () => show(months[months.indexOf(current) + 1]));
+$('#view').addEventListener('click', e => {
+  const row = e.target.closest('[data-month]');
+  if (row) { show(row.dataset.month); scrollTo({top: 0}); }
+});
+window.addEventListener('hashchange', () => { const m = hashMonth(); if (m) { current = m; render(); } });
+render();
+</script>
+</body>
+</html>
