@@ -27,7 +27,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 .bar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:10px}
 .bar h2{font-size:24px;font-weight:800;text-align:center}
 .step{width:44px;height:44px;border:1px solid var(--line);border-radius:50%;background:var(--card);font-size:20px;line-height:1}
-.step:disabled{opacity:.35;cursor:default}
 
 main{padding-block:18px 48px}
 .group{font-size:22px;font-weight:600;margin:28px 0 10px}
@@ -46,9 +45,8 @@ main{padding-block:18px 48px}
 .status{font-size:14px;font-weight:700}
 .paid{color:var(--good)}.pending{color:var(--pink)}.none{color:var(--mute)}
 .entries{list-style:none;margin:10px 0 0;padding:0;border-top:1px dashed var(--line)}
-.entries li{display:flex;justify-content:space-between;gap:14px;padding:8px 0 0}
-.entries b{flex:none}
-.entries small{display:block;font-size:14px;color:var(--mute)}
+.entry b{flex:none}
+.entry small{display:block;font-size:14px;color:var(--mute)}
 
 .debt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--leaf);border-radius:14px;padding:12px 14px;margin-bottom:8px}
 .debt .amount{margin-left:auto}
@@ -60,12 +58,37 @@ main{padding-block:18px 48px}
 .track{height:12px}
 .fill{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--tea2)}
 .month>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+
+.btn{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:700;font-size:15px}
+.btn.go{background:var(--tea2);border-color:var(--tea2);color:#fff}
+.btn.del{color:var(--pink);margin-left:auto}
+.btn.add{margin-top:10px}
+.hero .btn{margin-top:12px;background:none;border-color:#ffffff66}
+.entry{display:flex;justify-content:space-between;gap:14px;width:100%;padding:8px 0;border:0;background:none;text-align:left}
+.entry:hover,.debt-edit:hover{background:var(--leaf)}
+button.debt{width:100%;border:0;text-align:left}
+.unsaved{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:12px;font-size:15px}
+dialog{width:min(480px,calc(100% - 24px));max-height:92vh;overflow:auto;border:1px solid var(--line);border-radius:18px;padding:20px;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(5,15,10,.5)}
+dialog h2{font-size:24px;margin-bottom:12px}
+.field{display:block;margin:12px 0;border:0;padding:0}
+.field>span,.field legend{display:block;font-size:14px;font-weight:700;color:var(--mute);margin-bottom:4px;padding:0}
+.field input:not([type=checkbox]),.field select,.field textarea{width:100%;min-height:44px;font:inherit;color:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.field textarea{height:180px;font-size:14px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair .field{margin:0}
+.checks{display:flex;flex-wrap:wrap;gap:4px 18px}
+.checks label{display:flex;align-items:center;gap:8px;min-height:44px}
+.checks input{width:20px;height:20px;accent-color:var(--tea2)}
+.error{color:var(--pink);font-size:15px;font-weight:700}
+.actions{display:flex;gap:8px;margin-top:16px}
 </style>
 </head>
 <body>
 <header class="hero"><div class="wrap">
 <h1>Monthly Bills</h1>
 <p id="people"></p>
+<button class="btn" id="flatmates">Edit flatmates</button>
 </div></header>
 <nav class="bar" aria-label="Month"><div class="wrap">
 <button class="step" id="prev" aria-label="Previous month">‹</button>
@@ -73,15 +96,15 @@ main{padding-block:18px 48px}
 <button class="step" id="next" aria-label="Next month">›</button>
 </div></nav>
 <main class="wrap" id="view"></main>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 
 <script type="application/json" id="data">
 {
-  "start": "2026-12",
   "people": ["Priyanshu"],
   "bills": [
     {"id": "rent", "name": "Flat Rent"},
     {"id": "electricity", "name": "Electricity Bill"},
-    {"id": "card", "name": "Credit Card Bill"},
+    {"id": "card", "name": "Credit Card Bill", "split": ["Priyanshu"]},
     {"id": "rentomojo", "name": "Rentomojo"},
     {"id": "grocery", "name": "Grocery"},
     {"id": "cleaning", "name": "Cleaning"}
@@ -92,7 +115,36 @@ main{padding-block:18px 48px}
 </script>
 <script>
 const $ = s => document.querySelector(s);
-const DATA = JSON.parse($('#data').textContent);
+const PUBLISHED = JSON.parse($('#data').textContent);
+
+// Changes made on this device, applied over the published data
+const STORE = 'monthly-bills-changes';
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+let changes = {people: null, entries: {}, settlements: {}};
+let canStore = true;
+let DATA;
+try { Object.assign(changes, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch { canStore = false; }
+
+function applyChanges() {
+  if (same(changes.people, PUBLISHED.people)) changes.people = null;
+  DATA = {...PUBLISHED, people: changes.people || PUBLISHED.people};
+  for (const type of ['entries', 'settlements']) {
+    const items = new Map(PUBLISHED[type].map(x => [x.id, x]));
+    for (const [id, item] of Object.entries(changes[type])) {
+      if (same(item, items.get(id) ?? null)) delete changes[type][id];
+      else if (item) items.set(id, item);
+      else items.delete(id);
+    }
+    DATA[type] = [...items.values()].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  }
+}
+
+function save() {
+  applyChanges();
+  try { localStorage.setItem(STORE, JSON.stringify(changes)); canStore = true; } catch { canStore = false; }
+  render();
+}
+applyChanges();
 
 // Formatting
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -114,16 +166,10 @@ const splitOf = e => e.split?.length ? e.split : DATA.people;
 const entriesIn = month => DATA.entries.filter(e => e.month === month);
 const totalOf = list => sum(list.map(e => e.total));
 
-function monthList() {
-  const last = [today.slice(0, 7), DATA.start, ...DATA.entries.map(e => e.month)].sort().at(-1);
-  const list = [];
-  for (let m = DATA.start; m <= last;) {
-    list.push(m);
-    const d = localDate(m);
-    d.setMonth(d.getMonth() + 1);
-    m = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-  }
-  return list;
+function shiftMonth(month, by) {
+  const d = localDate(month);
+  d.setMonth(d.getMonth() + by);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 }
 
 function debts() {
@@ -171,7 +217,7 @@ function entryView(e) {
     e.due && paidOf(e) < e.total ? `<span class="${late ? 'pending' : ''}">${late ? 'Overdue since' : 'Due'} ${dayName(e.due)}</span>` : '',
     DATA.people.length > 1 ? `Split: ${splitOf(e).map(esc).join(', ')}` : ''
   ].filter(Boolean).join(' · ');
-  return `<li><div>${[e.date && dayName(e.date), e.note && esc(e.note)].filter(Boolean).join(' · ')}<small>${facts}</small></div><b>${rs(e.total)}</b></li>`;
+  return `<li><button class="entry" data-entry="${esc(e.id)}"><span>${[e.date && dayName(e.date), e.note && esc(e.note)].filter(Boolean).join(' · ')}<small>${facts}</small></span><b>${rs(e.total)}</b></button></li>`;
 }
 
 function billView(bill, list) {
@@ -182,6 +228,7 @@ function billView(bill, list) {
     <div class="bill-top"><h3>${esc(bill.name)}</h3>${own.length ? `<span class="amount">${rs(totalOf(own))}</span>` : ''}</div>
     <p class="status ${cls}">${label}</p>
     ${own.length ? `<ul class="entries">${own.map(entryView).join('')}</ul>` : ''}
+    <button class="btn add" data-add="${bill.id}" aria-label="Add ${esc(bill.name)}">+ Add</button>
   </article>`;
 }
 
@@ -191,18 +238,20 @@ function debtsView() {
   const list = debts();
   const rows = list.map(d => `<div class="debt"><b>${esc(d.from)}</b> pays <b>${esc(d.to)}</b><span class="amount">${rs(d.amount)}</span></div>`).join('');
   return `<h2 class="group">Who owes whom</h2>${rows || '<p class="square">Everyone is square right now.</p>'}
-    <p class="note">Running balance across all months, after money paid back.</p>`;
+    <p class="note">Running balance across all months, after money paid back.</p>
+    <button class="btn add" data-add="settlement">+ Record money paid back</button>`;
 }
 
 // Paid back
 function settlementsView() {
   const list = DATA.settlements.filter(s => s.date.startsWith(current));
   if (!list.length) return '';
-  return `<h2 class="group">Paid back</h2>${list.map(s => `<div class="debt"><b>${esc(s.from)}</b> paid <b>${esc(s.to)}</b><span class="note">${dayName(s.date)}${s.note ? ` · ${esc(s.note)}` : ''}</span><span class="amount">${rs(s.amount)}</span></div>`).join('')}`;
+  return `<h2 class="group">Paid back</h2>${list.map(s => `<button class="debt debt-edit" data-settlement="${esc(s.id)}"><b>${esc(s.from)}</b> paid <b>${esc(s.to)}</b><span class="note">${dayName(s.date)}${s.note ? ` · ${esc(s.note)}` : ''}</span><span class="amount">${rs(s.amount)}</span></button>`).join('')}`;
 }
 
 // Month comparison
 function monthsView() {
+  const months = [...new Set(DATA.entries.map(e => e.month))].sort();
   if (months.length < 2) return '';
   const totals = months.map(m => totalOf(entriesIn(m)));
   const max = Math.max(...totals, 1);
@@ -210,33 +259,151 @@ function monthsView() {
   return `<h2 class="group">All months</h2><div class="months">${rows.reverse().join('')}</div>`;
 }
 
-const months = monthList();
-const hashMonth = () => months.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
-let current = hashMonth() || (months.includes(today.slice(0, 7)) ? today.slice(0, 7) : months[0]);
+// Unpublished changes
+function unsavedView() {
+  const count = Object.keys(changes.entries).length + Object.keys(changes.settlements).length + (changes.people ? 1 : 0);
+  if (!count) return '';
+  const text = canStore ? 'saved on this device only' : 'not saved, this browser blocks storage here';
+  return `<div class="unsaved"><span>${count} ${count === 1 ? 'change' : 'changes'} ${text}</span><button class="btn" id="publish">Publish for everyone</button></div>`;
+}
+
+let current = today.slice(0, 7);
 
 function render() {
   const list = entriesIn(current);
-  const i = months.indexOf(current);
   $('#people').textContent = DATA.people.join(', ');
   $('#month').textContent = monthName(current);
-  $('#prev').disabled = i === 0;
-  $('#next').disabled = i === months.length - 1;
-  $('#view').innerHTML = totalsView(list) + '<h2 class="group">Bills</h2>' + DATA.bills.map(b => billView(b, list)).join('') + debtsView() + settlementsView() + monthsView();
+  $('#view').innerHTML = unsavedView() + totalsView(list) + '<h2 class="group">Bills</h2>' + DATA.bills.map(b => billView(b, list)).join('') + debtsView() + settlementsView() + monthsView();
 }
 
-function show(month) {
-  current = month;
-  history.replaceState(null, '', '#' + month);
-  render();
+// Dialog
+const dialog = $('#dialog');
+const field = (label, control) => `<label class="field"><span>${label}</span>${control}</label>`;
+const options = (list, selected) => list.map(([value, label]) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
+const value = name => dialog.querySelector(`[name=${name}]`).value.trim();
+const newId = () => Date.now().toString(36);
+const defaultDate = () => today.startsWith(current) ? today : `${current}-01`;
+
+function openDialog({title, body, action = 'Save', onSave, onDelete}) {
+  dialog.innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${body}<p class="error" role="alert"></p>
+    <div class="actions"><button class="btn go" data-save>${action}</button><button class="btn" data-close>Cancel</button>${onDelete ? '<button class="btn del" data-delete>Delete</button>' : ''}</div>`;
+  const submit = async () => {
+    const error = await onSave();
+    if (error) dialog.querySelector('.error').textContent = error;
+    else dialog.close();
+  };
+  dialog.querySelector('[data-save]').onclick = submit;
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); submit(); } };
+  if (onDelete) {
+    const button = dialog.querySelector('[data-delete]');
+    button.onclick = () => {
+      if (button.dataset.sure) { onDelete(); dialog.close(); return; }
+      button.dataset.sure = 'yes';
+      button.textContent = 'Tap again to delete';
+    };
+  }
+  dialog.showModal();
 }
 
-$('#prev').addEventListener('click', () => show(months[months.indexOf(current) - 1]));
-$('#next').addEventListener('click', () => show(months[months.indexOf(current) + 1]));
+// Add or edit a bill
+function editEntry(billId, entry) {
+  const bill = DATA.bills.find(b => b.id === billId);
+  const payers = Object.entries(entry?.payers || {});
+  const custom = payers.length > 1 || (payers.length === 1 && payers[0][1] !== entry.total);
+  const paidBy = custom ? '*' : payers[0]?.[0] ?? (entry ? '' : DATA.people[0]);
+  const split = entry ? splitOf(entry) : bill.split || DATA.people;
+  const choices = [['', 'Not paid yet'], ...DATA.people.map(p => [p, p]), ...(custom ? [['*', payers.map(([p, v]) => `${p} ${rs(v)}`).join(', ')]] : [])];
+  openDialog({
+    title: `${bill.name}, ${monthName(entry?.month || current)}`,
+    body: field('Amount ₹', `<input name="total" type="number" inputmode="decimal" min="0" step="0.01" value="${entry?.total ?? ''}" autofocus>`)
+      + field('Paid by', `<select name="paidBy">${options(choices, paidBy)}</select>`)
+      + `<div class="pair">${field('Date', `<input name="date" type="date" value="${entry ? entry.date || '' : defaultDate()}">`)}${field('Due date (optional)', `<input name="due" type="date" value="${entry?.due || ''}">`)}</div>`
+      + field('Note (optional)', `<input name="note" value="${esc(entry?.note)}">`)
+      + (DATA.people.length > 1 ? `<fieldset class="field"><legend>Split equally between</legend><div class="checks">${DATA.people.map(p => `<label><input type="checkbox" name="split" value="${esc(p)}"${split.includes(p) ? ' checked' : ''}>${esc(p)}</label>`).join('')}</div></fieldset>` : ''),
+    onSave() {
+      const total = Number(value('total'));
+      if (!(total > 0)) return 'Enter an amount above 0.';
+      const people = DATA.people.length > 1 ? [...dialog.querySelectorAll('[name=split]:checked')].map(x => x.value) : split;
+      if (!people.length) return 'Choose at least one person to split with.';
+      const by = value('paidBy');
+      if (by === '*' && sum(payers.map(([, v]) => v)) > total) return 'The amount is less than what has been paid.';
+      const id = entry?.id || newId();
+      changes.entries[id] = {id, month: entry?.month || current, bill: billId, date: value('date'), due: value('due'), note: value('note'), total, payers: by === '*' ? entry.payers : by ? {[by]: total} : {}, split: people};
+      save();
+    },
+    onDelete: entry && (() => { changes.entries[entry.id] = null; save(); })
+  });
+}
+
+// Add or edit money paid back
+function editSettlement(item) {
+  const people = DATA.people.map(p => [p, p]);
+  const debt = debts()[0];
+  openDialog({
+    title: 'Money paid back',
+    body: `<div class="pair">${field('From', `<select name="from">${options(people, item?.from ?? debt?.from ?? DATA.people[1])}</select>`)}${field('To', `<select name="to">${options(people, item?.to ?? debt?.to ?? DATA.people[0])}</select>`)}</div>`
+      + field('Amount ₹', `<input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="${item?.amount ?? ''}" autofocus>`)
+      + field('Date', `<input name="date" type="date" value="${item?.date || defaultDate()}">`)
+      + field('Note (optional)', `<input name="note" value="${esc(item?.note)}">`),
+    onSave() {
+      const amount = Number(value('amount'));
+      if (!(amount > 0)) return 'Enter an amount above 0.';
+      if (value('from') === value('to')) return 'Choose two different people.';
+      if (!value('date')) return 'Choose a date.';
+      const id = item?.id || newId();
+      changes.settlements[id] = {id, date: value('date'), from: value('from'), to: value('to'), amount, note: value('note')};
+      save();
+    },
+    onDelete: item && (() => { changes.settlements[item.id] = null; save(); })
+  });
+}
+
+// Edit flatmates
+function editPeople() {
+  openDialog({
+    title: 'Flatmates',
+    body: field('Names, separated by commas', `<input name="people" value="${esc(DATA.people.join(', '))}" autofocus>`) + '<p class="note">New names join bills you add from now on.</p>',
+    onSave() {
+      const names = [...new Set(value('people').split(',').map(n => n.trim()).filter(Boolean))];
+      if (!names.length) return 'Add at least one name.';
+      const used = [...DATA.entries.flatMap(e => [...splitOf(e), ...Object.keys(e.payers || {})]), ...DATA.settlements.flatMap(s => [s.from, s.to]), ...DATA.bills.flatMap(b => b.split || [])];
+      const missing = [...new Set(used)].filter(p => !names.includes(p));
+      if (missing.length) return `Keep ${missing.join(', ')}: already used in bills.`;
+      changes.people = names;
+      save();
+    }
+  });
+}
+
+// Publish
+function publish() {
+  openDialog({
+    title: 'Publish for everyone',
+    body: field('Copy this and send it to Claude', `<textarea name="text" readonly>${esc('Please publish these monthly-bills changes:\n' + JSON.stringify(changes))}</textarea>`),
+    action: 'Copy',
+    async onSave() {
+      const box = dialog.querySelector('textarea');
+      box.select();
+      try { await navigator.clipboard.writeText(box.value); } catch { if (!document.execCommand('copy')) return 'Could not copy. Select the text and copy it.'; }
+    }
+  });
+}
+
+$('#prev').addEventListener('click', () => { current = shiftMonth(current, -1); render(); });
+$('#next').addEventListener('click', () => { current = shiftMonth(current, 1); render(); });
+$('#flatmates').addEventListener('click', editPeople);
 $('#view').addEventListener('click', e => {
-  const row = e.target.closest('[data-month]');
-  if (row) { show(row.dataset.month); scrollTo({top: 0}); }
+  const button = e.target.closest('button');
+  if (!button) return;
+  const {add, entry, settlement, month} = button.dataset;
+  if (button.id === 'publish') publish();
+  else if (add === 'settlement') editSettlement();
+  else if (add) editEntry(add);
+  else if (entry) { const item = DATA.entries.find(x => x.id === entry); editEntry(item.bill, item); }
+  else if (settlement) editSettlement(DATA.settlements.find(x => x.id === settlement));
+  else if (month) { current = month; render(); scrollTo({top: 0}); }
 });
-window.addEventListener('hashchange', () => { const m = hashMonth(); if (m) { current = m; render(); } });
 render();
 </script>
 </body>
